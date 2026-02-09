@@ -14,6 +14,7 @@ const INFERRED_IDLE_TIMEOUT_SECS: i64 = 20;
 const TURN_COMPLETE_IDLE_TIMEOUT_SECS: i64 = 8;
 const TERMINAL_LOCK_SECS: i64 = 15;
 const IDLE_HINT_MIN_SILENCE_SECS: i64 = 20;
+const CLAUDE_APPROVAL_RELEASE_GRACE_SECS: i64 = 6;
 
 #[derive(Debug, Clone)]
 pub struct IngestResult {
@@ -163,10 +164,20 @@ impl RuntimeState {
             target_state = prior_state;
         }
 
-        if matches!(prior_state, SessionState::WaitingApproval)
-            && matches!(event.event_type, EventType::IdleHint | EventType::Heartbeat)
-        {
-            target_state = prior_state;
+        if matches!(prior_state, SessionState::WaitingApproval) {
+            let elapsed_since_waiting = now
+                .signed_duration_since(prior_state_updated_at)
+                .num_seconds()
+                .max(0);
+            let claude_approval_activity = matches!(event.provider, Provider::Claude)
+                && matches!(event.event_type, EventType::ToolStart | EventType::ToolEnd)
+                && elapsed_since_waiting < CLAUDE_APPROVAL_RELEASE_GRACE_SECS;
+
+            if matches!(event.event_type, EventType::IdleHint | EventType::Heartbeat)
+                || claude_approval_activity
+            {
+                target_state = prior_state;
+            }
         }
 
         if matches!(event.event_type, EventType::IdleHint) {
@@ -645,5 +656,39 @@ mod tests {
             .expect("session");
         assert_eq!(latest.state, SessionState::Idle);
         assert_eq!(latest.confidence, Confidence::Inferred);
+    }
+
+    #[test]
+    fn claude_waiting_approval_ignores_immediate_tool_activity() {
+        let dir = TempDir::new().expect("tempdir");
+        let db = Database::open(&dir.path().join("state.db")).expect("db");
+        let mut state = RuntimeState::new(PlanTier::Pro);
+        let base = Utc::now();
+
+        let mut start = NormalizedEvent::new(Provider::Claude, EventType::SessionStart);
+        start.session_id = Some("s1".to_string());
+        start.thread_id = Some("s1".to_string());
+        start.event_ts = base;
+        state.ingest_event(start, &db).expect("start");
+
+        let mut wait = NormalizedEvent::new(Provider::Claude, EventType::ApprovalWait);
+        wait.session_id = Some("s1".to_string());
+        wait.thread_id = Some("s1".to_string());
+        wait.event_ts = base + Duration::seconds(1);
+        state.ingest_event(wait, &db).expect("wait");
+
+        let mut immediate_tool = NormalizedEvent::new(Provider::Claude, EventType::ToolStart);
+        immediate_tool.session_id = Some("s1".to_string());
+        immediate_tool.thread_id = Some("s1".to_string());
+        immediate_tool.event_ts = base + Duration::seconds(2);
+        let immediate = state.ingest_event(immediate_tool, &db).expect("immediate");
+        assert_eq!(immediate.state, SessionState::WaitingApproval);
+
+        let mut delayed_tool = NormalizedEvent::new(Provider::Claude, EventType::ToolStart);
+        delayed_tool.session_id = Some("s1".to_string());
+        delayed_tool.thread_id = Some("s1".to_string());
+        delayed_tool.event_ts = base + Duration::seconds(1 + CLAUDE_APPROVAL_RELEASE_GRACE_SECS + 1);
+        let delayed = state.ingest_event(delayed_tool, &db).expect("delayed");
+        assert_eq!(delayed.state, SessionState::Working);
     }
 }

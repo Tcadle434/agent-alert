@@ -1,0 +1,22 @@
+# Rust
+/target
+**/*.rs.bk
+
+# Node / frontend
+node_modules/
+apps/desktop/node_modules/
+apps/desktop/dist/
+
+# Tauri build
+apps/desktop/src-tauri/target/
+
+# Logs and runtime
+*.log
+/.agent-alert/
+
+# Env files
+.env
+.env.*
+
+# macOS
+.DS_Store

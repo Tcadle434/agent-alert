@@ -123,9 +123,9 @@ enum CheckoutIntervalArg {
 
 #[derive(Args, Debug)]
 struct InstallIntegrationsArgs {
-    #[arg(long, default_value_t = true)]
+    #[arg(long)]
     codex: bool,
-    #[arg(long, default_value_t = true)]
+    #[arg(long)]
     claude: bool,
     #[arg(long)]
     binary: Option<PathBuf>,
@@ -133,9 +133,9 @@ struct InstallIntegrationsArgs {
 
 #[derive(Args, Debug)]
 struct RollbackIntegrationsArgs {
-    #[arg(long, default_value_t = true)]
+    #[arg(long)]
     codex: bool,
-    #[arg(long, default_value_t = true)]
+    #[arg(long)]
     claude: bool,
 }
 
@@ -932,14 +932,26 @@ fn run_install_integrations(args: InstallIntegrationsArgs) -> Result<()> {
         std::env::current_exe().context("failed resolving current binary")?
     };
 
-    let summary = install_integrations(&binary, args.codex, args.claude)?;
+    let (install_codex, install_claude) = if !args.codex && !args.claude {
+        (true, true)
+    } else {
+        (args.codex, args.claude)
+    };
+
+    let summary = install_integrations(&binary, install_codex, install_claude)?;
     println!("{}", serde_json::to_string_pretty(&summary)?);
     Ok(())
 }
 
 fn run_rollback_integrations(args: RollbackIntegrationsArgs) -> Result<()> {
     ensure_runtime_dirs()?;
-    let summary = rollback_integrations(args.codex, args.claude)?;
+    let (rollback_codex, rollback_claude) = if !args.codex && !args.claude {
+        (true, true)
+    } else {
+        (args.codex, args.claude)
+    };
+
+    let summary = rollback_integrations(rollback_codex, rollback_claude)?;
     println!("{}", serde_json::to_string_pretty(&summary)?);
     Ok(())
 }

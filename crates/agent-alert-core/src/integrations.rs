@@ -26,10 +26,11 @@ pub struct ProjectOverride {
     pub path: PathBuf,
 }
 
-const CLAUDE_EVENTS: [&str; 6] = [
+const CLAUDE_EVENTS: [&str; 7] = [
     "SessionStart",
     "PreToolUse",
     "PostToolUse",
+    "PermissionRequest",
     "Notification",
     "Stop",
     "SessionEnd",
@@ -101,34 +102,31 @@ pub fn install_codex_notify(binary_path: &Path) -> Result<IntegrationChange> {
         return Err(anyhow!("codex config root is not a table"));
     }
 
-    let cmd = format!("{} bridge codex", shell_escape(binary_path));
+    let desired_notify = TomlValue::Array(vec![
+        TomlValue::String(binary_path.to_string_lossy().to_string()),
+        TomlValue::String("bridge".to_string()),
+        TomlValue::String("codex".to_string()),
+    ]);
 
     let table = toml_val
         .as_table_mut()
         .ok_or_else(|| anyhow!("codex config is not a table"))?;
 
-    let mut applied = true;
-    let message;
-
-    if let Some(existing_notify) = table.get("notify").and_then(|v| v.as_str()) {
-        if existing_notify.contains("agent-alert") || existing_notify.contains("bridge codex") {
-            applied = false;
-            message = "Codex notify already configured for Agent Alert".to_string();
-        } else {
-            let chain_script = ensure_codex_notify_chain(binary_path, existing_notify)?;
-            table.insert(
-                "notify".to_string(),
-                TomlValue::String(shell_escape(&chain_script)),
-            );
-            message = format!(
-                "Codex notify chained existing command with Agent Alert via {}",
-                chain_script.display()
-            );
-        }
+    let existing_notify = table.get("notify").cloned();
+    let (applied, message) = if existing_notify.as_ref() == Some(&desired_notify) {
+        (
+            false,
+            "Codex notify already configured for Agent Alert".to_string(),
+        )
     } else {
-        table.insert("notify".to_string(), TomlValue::String(cmd));
-        message = "Codex notify configured for Agent Alert".to_string();
-    }
+        table.insert("notify".to_string(), desired_notify);
+        let msg = if existing_notify.is_some() {
+            "Codex notify updated to Agent Alert array command".to_string()
+        } else {
+            "Codex notify configured for Agent Alert".to_string()
+        };
+        (true, msg)
+    };
 
     let rendered = toml::to_string_pretty(&toml_val).context("failed serializing codex TOML")?;
     fs::write(&file_path, rendered)
@@ -192,6 +190,7 @@ pub fn install_claude_hooks(binary_path: &Path) -> Result<IntegrationChange> {
 
         if !entry.is_array() {
             *entry = JsonValue::Array(Vec::new());
+            any_change = true;
         }
 
         let arr = entry
@@ -203,17 +202,35 @@ pub fn install_claude_hooks(binary_path: &Path) -> Result<IntegrationChange> {
             shell_escape(binary_path),
             event
         );
+        let (mut normalized_matchers, transformed) = normalize_claude_hook_matchers(arr);
+        if transformed {
+            any_change = true;
+        }
 
-        let already_present = arr.iter().any(|value| {
-            value
-                .get("name")
-                .and_then(|v| v.as_str())
-                .map(|name| name == "agent-alert")
-                .unwrap_or(false)
+        let already_present = normalized_matchers.iter().any(|matcher| {
+            matcher
+                .get("hooks")
+                .and_then(|hooks| hooks.as_array())
+                .is_some_and(|hooks| {
+                    hooks.iter().any(|hook| {
+                        hook.get("name")
+                            .and_then(|v| v.as_str())
+                            .is_some_and(|name| name == "agent-alert")
+                            || hook
+                                .get("command")
+                                .and_then(|v| v.as_str())
+                                .is_some_and(|cmd| cmd.contains("bridge claude --event"))
+                    })
+                })
         });
 
         if !already_present {
-            arr.push(json!({
+            let wildcard = ensure_wildcard_matcher(&mut normalized_matchers);
+            let hooks = wildcard
+                .get_mut("hooks")
+                .and_then(|v| v.as_array_mut())
+                .ok_or_else(|| anyhow!("wildcard matcher hooks is not array"))?;
+            hooks.push(json!({
                 "name": "agent-alert",
                 "type": "command",
                 "command": command,
@@ -222,6 +239,8 @@ pub fn install_claude_hooks(binary_path: &Path) -> Result<IntegrationChange> {
             }));
             any_change = true;
         }
+
+        *entry = JsonValue::Array(normalized_matchers);
     }
 
     let rendered =
@@ -242,6 +261,61 @@ pub fn install_claude_hooks(binary_path: &Path) -> Result<IntegrationChange> {
         applied: any_change,
         message,
     })
+}
+
+fn normalize_claude_hook_matchers(existing: &[JsonValue]) -> (Vec<JsonValue>, bool) {
+    let mut transformed = false;
+    let mut normalized = Vec::new();
+
+    for entry in existing {
+        let Some(obj) = entry.as_object() else {
+            transformed = true;
+            continue;
+        };
+
+        let has_matcher = obj.get("matcher").and_then(|v| v.as_str()).is_some();
+        let has_hooks = obj.get("hooks").and_then(|v| v.as_array()).is_some();
+
+        if has_matcher && has_hooks {
+            normalized.push(entry.clone());
+            continue;
+        }
+
+        // Legacy format was a direct hook object in the event array.
+        if obj.get("command").and_then(|v| v.as_str()).is_some()
+            && obj.get("type").and_then(|v| v.as_str()).is_some()
+        {
+            normalized.push(json!({
+                "matcher": "*",
+                "hooks": [entry.clone()]
+            }));
+            transformed = true;
+            continue;
+        }
+
+        transformed = true;
+    }
+
+    (normalized, transformed)
+}
+
+fn ensure_wildcard_matcher(matchers: &mut Vec<JsonValue>) -> &mut Map<String, JsonValue> {
+    if let Some(index) = matchers
+        .iter()
+        .position(|value| value.get("matcher").and_then(|v| v.as_str()) == Some("*"))
+    {
+        return matchers[index].as_object_mut().expect("matcher object");
+    }
+
+    matchers.push(json!({
+        "matcher": "*",
+        "hooks": []
+    }));
+    matchers
+        .last_mut()
+        .expect("matcher inserted")
+        .as_object_mut()
+        .expect("matcher object")
 }
 
 pub fn detect_project_overrides(starting_dir: &Path) -> Vec<ProjectOverride> {
@@ -277,30 +351,6 @@ pub fn detect_project_overrides(starting_dir: &Path) -> Vec<ProjectOverride> {
     }
 
     found
-}
-
-fn ensure_codex_notify_chain(binary_path: &Path, existing_notify: &str) -> Result<PathBuf> {
-    let chain_path = home_path(".agent-alert/bin/codex_notify_chain.sh")?;
-    ensure_parent(&chain_path)?;
-
-    let script = format!(
-        "#!/usr/bin/env bash\nset -euo pipefail\n{} \"$@\" || true\n{} bridge codex \"$@\"\n",
-        existing_notify,
-        shell_escape(binary_path)
-    );
-
-    fs::write(&chain_path, script)
-        .with_context(|| format!("failed writing chain script {}", chain_path.display()))?;
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut perms = fs::metadata(&chain_path)?.permissions();
-        perms.set_mode(0o755);
-        fs::set_permissions(&chain_path, perms)?;
-    }
-
-    Ok(chain_path)
 }
 
 fn home_path(suffix: &str) -> Result<PathBuf> {
@@ -395,4 +445,40 @@ fn latest_backup(file_path: &Path) -> Result<Option<PathBuf>> {
 
     candidates.sort_by(|a, b| a.1.cmp(&b.1));
     Ok(candidates.last().map(|tuple| tuple.0.clone()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalize_claude_hook_matchers_upgrades_legacy_entries() {
+        let legacy = vec![json!({
+            "name": "agent-alert",
+            "type": "command",
+            "command": "/tmp/agent-alert bridge claude --event PreToolUse",
+            "async": true,
+            "timeout": 3
+        })];
+
+        let (normalized, transformed) = normalize_claude_hook_matchers(&legacy);
+        assert!(transformed);
+        assert_eq!(normalized.len(), 1);
+        let first = normalized[0].as_object().expect("matcher object");
+        assert_eq!(first.get("matcher").and_then(|v| v.as_str()), Some("*"));
+        assert!(first
+            .get("hooks")
+            .and_then(|v| v.as_array())
+            .is_some_and(|hooks| hooks.len() == 1));
+    }
+
+    #[test]
+    fn ensure_wildcard_matcher_reuses_existing() {
+        let mut matchers = vec![json!({
+            "matcher": "*",
+            "hooks": []
+        })];
+        let _ = ensure_wildcard_matcher(&mut matchers);
+        assert_eq!(matchers.len(), 1);
+    }
 }

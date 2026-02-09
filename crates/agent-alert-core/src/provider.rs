@@ -175,6 +175,10 @@ fn payload_has_approval_hint(value: &Value) -> bool {
         "approval",
         "permission_request",
         "permissionrequest",
+        "permission_prompt",
+        "permission prompt",
+        "needs your permission",
+        "permission to use",
         "requires approval",
         "needs approval",
         "awaiting approval",
@@ -249,6 +253,18 @@ mod tests {
         .expect("claude notification normalize");
 
         assert_eq!(event.event_type, EventType::Heartbeat);
+        assert_eq!(event.session_id.as_deref(), Some("s1"));
+    }
+
+    #[test]
+    fn maps_claude_permission_prompt_notification_to_approval_wait() {
+        let event = normalize_claude_payload(
+            "notification",
+            r#"{"session_id":"s1","notification_type":"permission_prompt","message":"Claude needs your permission to use Fetch"}"#,
+        )
+        .expect("claude permission prompt normalize");
+
+        assert_eq!(event.event_type, EventType::ApprovalWait);
         assert_eq!(event.session_id.as_deref(), Some("s1"));
     }
 }
