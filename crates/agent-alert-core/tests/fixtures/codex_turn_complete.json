@@ -1,0 +1,8 @@
+{
+  "event": "agent-turn-complete",
+  "thread-id": "thread_123",
+  "turn-id": "turn_456",
+  "cwd": "/Users/dev/project",
+  "pid": 4242,
+  "message": "Done"
+}

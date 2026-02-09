@@ -1,0 +1,14 @@
+<svg width="240" height="240" viewBox="0 0 240 240" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <ellipse cx="120" cy="210" rx="60" ry="12" fill="#2A517F" opacity="0.2"/>
+  <rect x="88" y="18" width="8" height="24" rx="4" fill="#1F4F7D"/>
+  <circle cx="92" cy="18" r="7" fill="#D64545"/>
+  <rect x="58" y="40" width="124" height="92" rx="24" fill="#F4FFFF" stroke="#1F4F7D" stroke-width="6"/>
+  <ellipse cx="97" cy="84" rx="11" ry="9" fill="#1F4F7D"/>
+  <ellipse cx="143" cy="84" rx="11" ry="9" fill="#1F4F7D"/>
+  <rect x="106" y="104" width="28" height="6" rx="3" fill="#1F4F7D"/>
+  <rect x="52" y="136" width="136" height="92" rx="22" fill="#FFE6E6" stroke="#1F4F7D" stroke-width="6"/>
+  <rect x="74" y="160" width="92" height="44" rx="10" fill="#FFD0D0"/>
+  <text x="120" y="187" text-anchor="middle" font-size="16" font-family="Trebuchet MS" fill="#1F4F7D">ERROR</text>
+  <circle cx="202" cy="70" r="14" fill="#D64545"/>
+  <path d="M196 64L208 76M208 64L196 76" stroke="#fff" stroke-width="4" stroke-linecap="round"/>
+</svg>

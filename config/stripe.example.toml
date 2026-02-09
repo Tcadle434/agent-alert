@@ -1,0 +1,15 @@
+# Agent Alert Stripe configuration template
+# Copy to ~/.agent-alert/config/stripe.toml and fill with real values.
+
+[stripe]
+publishable_key = "pk_live_xxx"
+secret_key = "sk_live_xxx"
+webhook_secret = "whsec_xxx"
+
+[plans]
+pro_monthly_price_id = "price_xxx_monthly"
+pro_annual_price_id = "price_xxx_annual"
+
+[checkout]
+success_url = "https://agentalert.app/billing/success"
+cancel_url = "https://agentalert.app/billing/cancel"
